@@ -72,9 +72,9 @@ The models differ only in how $\alpha_{ij}$ is defined. $\sigma$ is the sigmoid 
 |---|---|---|
 | `cutoff` | pairs with $d \lt 0.5$ | $1/C$ |
 | `full` | all pairs | $1/C$ |
-| `gat_softmax` | all pairs | $\mathrm{softmax}_j(s_{ij})$ |
-| `gat_sigmoid` | all pairs | $\sigma(s_{ij})/C$ |
-| `gat_softmax_gain` | all pairs | $\mathrm{softmax}_j(s_{ij}) \cdot \sum_k \sigma(s_{ik}) / C$ |
+| `gat_softmax` | all pairs | $$\mathrm{softmax}_j(s_{ij})$$ |
+| `gat_sigmoid` | all pairs | $$\sigma(s_{ij})/C$$ |
+| `gat_softmax_gain` | all pairs | $$\mathrm{softmax}_j(s_{ij}) \cdot \sum_k \sigma(s_{ik}) / C$$ |
 
 The softmax weights always sum to 1, but Coulomb forces add up, so their total should be free to grow. `gat_softmax_gain` restores a data-dependent total without adding parameters.
 
