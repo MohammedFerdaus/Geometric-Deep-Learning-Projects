@@ -41,6 +41,7 @@ heat_cnn_surrogate/
 ├── train.py       — training loop, boundary-overwrite helper
 ├── evaluate.py    — metrics, kernel and rollout comparisons, plots
 ├── gradcheck.py   — numerical gradient checker and op test suite
+├── test.py        — end-to-end run: build data, train deep CNN, compare with FD, plot
 └── figs/          — output plots
 ```
 
