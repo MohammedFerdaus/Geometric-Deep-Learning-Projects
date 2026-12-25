@@ -1,6 +1,6 @@
 # Project 07 — Attention-Augmented GNN (Long-Range Coulomb Interactions)
 
-Part of the **GDL Foundations** series — a structured sequence of geometric deep learning projects built entirely from scratch in Python using only NumPy and JAX.
+Part of the GDL Foundations series: geometric deep learning projects built from scratch in Python using only NumPy and JAX.
 
 **Series: Phase 1 Foundations**
 
@@ -10,23 +10,25 @@ Part of the **GDL Foundations** series — a structured sequence of geometric de
 4. E(3)-Equivariant Network — Rotation-Equivariant Force Field
 5. GNN + Equivariance — Machine-Learned Interatomic Potential
 6. CNN + RNN — Spatiotemporal PDE Surrogate
-7. **GNN + Transformer — Long-Range Interaction Model** ← you are here
+7. GNN + Transformer — Long-Range Interaction Model ← you are here
 
 ---
 
 ## The Problem
 
-Charged particles in two dimensions interact through a softened Coulomb force (units $k = m = 1$, softening $\epsilon = 0.2$):
+Charged particles in 2D interact through a softened Coulomb force ($k = m = 1$, $\epsilon = 0.2$):
 
-$$a_i = \sum_{j \neq i} q_i q_j \frac{x_i - x_j}{\left(\lVert x_i - x_j\rVert^2 + \epsilon^2\right)^{3/2}}, \qquad U = \sum_{i \lt j} \frac{q_i q_j}{\sqrt{\lVert x_i - x_j\rVert^2 + \epsilon^2}}$$
+```math
+a_i = \sum_{j \neq i} q_i q_j \frac{x_i - x_j}{\left(\lVert x_i - x_j\rVert^2 + \epsilon^2\right)^{3/2}}, \qquad U = \sum_{i \lt j} \frac{q_i q_j}{\sqrt{\lVert x_i - x_j\rVert^2 + \epsilon^2}}
+```
 
-Given positions and charges, the network predicts every particle's acceleration. The interaction is long-ranged, so a graph network that only connects nearby particles is missing part of the answer. This project asks:
+A network predicts every acceleration from positions and charges. The force is long-ranged, so this project asks:
 
 1. How much does a distance cutoff cost?
 2. Does attention-weighted message passing beat a plain sum over all pairs?
-3. Does softmax attention, whose weights always sum to 1, carry over to systems larger than the training size?
+3. Does softmax attention, whose weights sum to 1, transfer to larger systems?
 
-Each system has 24 particles (12 positive, 12 negative) placed uniformly in $[-1, 1]^2$. Data is generated on the fly from fixed seeds: 50,000 training and 5,000 validation systems, with targets divided by the training-set standard deviation.
+Each system has 24 particles (12 positive, 12 negative) uniform in $[-1, 1]^2$, with 50,000 training and 5,000 validation systems generated from fixed seeds. Targets are divided by the training-set standard deviation.
 
 ---
 
@@ -34,149 +36,136 @@ Each system has 24 particles (12 positive, 12 negative) placed uniformly in $[-1
 
 ```
 gat_coulomb/
-├── data.py        — sampling, softened-Coulomb forces and energy, dataset build
-├── models.py      — MLPs, the five aggregation modes, message passing, equivariant readout
-├── train.py       — loss, training loop, checkpoints for all five models
-├── eval.py        — size generalization, far-field error, attention, equivariance, leapfrog rollout
-├── checkpoints/   — trained parameters, one .pkl per model
-└── figures/       — plots and results.txt
+├── data.py     — sampling, Coulomb forces and energy, dataset build
+├── models.py   — MLPs, five aggregation modes, message passing, equivariant readout
+├── train.py    — loss and training loop for all five models
+├── eval.py     — size transfer, far-field error, attention, equivariance, leapfrog rollout
+└── figs/    — plots
 ```
 
 ---
 
 ## Method 1 — Message Passing
 
-Each particle starts with features $h_i = \phi_0(q_i)$. Every layer works on pairs:
+Particles start with $h_i = \phi_0(q_i)$. All $\phi$ are ReLU MLPs (width 64), with 3 layers:
 
-$$m_{ij} = \phi_m\!\left(h_i, h_j, d_{ij}^2\right), \qquad s_{ij} = \phi_s\!\left(h_i, h_j, d_{ij}^2\right)$$
+```math
+m_{ij} = \phi_m\!\left(h_i, h_j, d_{ij}^2\right), \qquad s_{ij} = \phi_s\!\left(h_i, h_j, d_{ij}^2\right), \qquad h_i' = h_i + \phi_h\!\left(h_i, \sum_j \alpha_{ij}\, m_{ij}\right)
+```
 
-$$h_i' = h_i + \phi_h\!\left(h_i,\; \sum_j \alpha_{ij}\, m_{ij}\right)$$
+```math
+a_i = \sum_j \alpha_{ij}\, \phi_w\!\left(h_i, h_j, d_{ij}^2\right) (x_i - x_j)
+```
 
-The acceleration is read out as a weighted sum of relative position vectors:
-
-$$a_i = \sum_j \alpha_{ij}\, \phi_w\!\left(h_i, h_j, d_{ij}^2\right) (x_i - x_j)$$
-
-All $\phi$ are ReLU MLPs (width 64), with 3 message-passing layers.
-
-### Why It Is Equivariant
-
-The networks only see charges and squared distances, which do not change under rotation or reflection. Positions enter the output only as $(x_i - x_j)$ times a scalar. Rotating the input therefore rotates the output, translating it changes nothing, and relabeling particles relabels the accelerations.
+**Equivariance:** the networks see only charges and squared distances, and positions enter the output only as $(x_i - x_j)$ times a scalar.
 
 ---
 
 ## Method 2 — The Five Aggregations
 
-The models differ only in how $\alpha_{ij}$ is defined. $\sigma$ is the sigmoid and $C = 23$ is a fixed constant.
+The models differ only in $\alpha_{ij}$, where $\sigma$ is the sigmoid and $C = 23$.
 
 | Model | Graph | $\alpha_{ij}$ |
-|---|---|---|
+|-------|-------|---------------|
 | `cutoff` | pairs with $d \lt 0.5$ | $1/C$ |
 | `full` | all pairs | $1/C$ |
 | `gat_softmax` | all pairs | $`\mathrm{softmax}_j(s_{ij})`$ |
-| `gat_sigmoid` | all pairs | $$\sigma(s_{ij})/C$$ |
+| `gat_sigmoid` | all pairs | $`\sigma(s_{ij})/C`$ |
 | `gat_softmax_gain` | all pairs | $`\mathrm{softmax}_j(s_{ij}) \cdot \sum_k \sigma(s_{ik}) / C`$ |
 
-The softmax weights always sum to 1, but Coulomb forces add up, so their total should be free to grow. `gat_softmax_gain` restores a data-dependent total without adding parameters.
+Softmax weights always sum to 1, but Coulomb forces add up. `gat_softmax_gain` restores a data-dependent total without adding parameters.
 
-### A Note on Initialization
+### Initialization Fixes
 
-Two problems had to be fixed before the comparison meant anything.
-
-- **Unscaled sums diverged.** Summing 23 messages per layer gave losses up to about $10^8$. Dividing by $C$, clipping gradients and shrinking the readout's final layer fixed this.
-- **Attention gates failed to train.** `gat_sigmoid` stalled at a validation MSE of 0.060 with every gate stuck fully open, which made it behave like `full`. `gat_softmax_gain` stopped learning altogether. Scaling the final layer of every score network by 0.01 at initialization fixed both, and `gat_sigmoid` reached $1.9\times10^{-5}$.
+- **Unscaled sums diverged** (losses up to roughly $$10^8$$). Fixed by dividing by $C$, clipping gradients and shrinking the readout's final layer.
+- **Attention gates failed to train.** `gat_sigmoid` stalled at 0.060 validation MSE with gates stuck open, and `gat_softmax_gain` stopped learning. Scaling each score network's final layer by 0.01 fixed both (`gat_sigmoid` reached $$1.9\times10^{-5}$$).
 
 ---
 
 ## The Optimizer
 
-Adam from `optax` with a cosine learning-rate decay from $10^{-3}$ to zero, gradient clipping at global norm 1.0, batch size 128 and 100 epochs. The loss is the mean squared error on the scaled accelerations. All five models use the same seed, so they share the data and batch order.
+`optax` Adam with cosine decay from $10^{-3}$ to 0, gradient clipping at norm 1.0, batch size 128, 100 epochs, MSE on scaled accelerations. All models share one seed, data and batch order.
 
 ---
 
 ## Results
 
-### Accuracy and size generalization
+### Accuracy and Size Transfer
 
-Models are trained at $n = 24$ only. For larger $n$ the box grows with $\sqrt{n/24}$, so particle density stays fixed. Values are relative acceleration error on 500 new systems.
+Trained at $n = 24$ only. Larger boxes scale with $\sqrt{n/24}$ to keep density fixed. Values are relative acceleration error on 500 new systems.
 
 | Model | n = 24 | n = 32 | n = 48 | n = 64 |
-|---|---|---|---|---|
+|-------|--------|--------|--------|--------|
 | `cutoff` | 0.338 | 0.355 | 0.373 | 0.390 |
 | `full` | 0.244 | 2.03 | 96.7 | 1079 |
 | `gat_softmax` | 0.0069 | 0.260 | 0.511 | 0.629 |
 | `gat_sigmoid` | **0.0043** | **0.047** | 0.146 | 0.277 |
 | `gat_softmax_gain` | 0.0060 | 0.049 | **0.138** | **0.226** |
 
-![Error vs system size](figs/error_vs_n.png)
+### Equivariance (float32)
 
-### Long-range contributions
-
-Particles are binned by the fraction of their acceleration that comes from partners beyond the cutoff (the last bin includes all values above 0.8). The median error of `cutoff` rises from 0.17 to 0.99. `full` rises from 0.17 to 0.40. The three attention models stay near zero and overlap in the plot.
-
-![Error vs far-field fraction](figs/error_vs_far_fraction.png)
-
-### What the attention learns
-
-Readout attention falls with distance in all three models and flattens at short range. `gat_sigmoid` is close to a single curve in distance. `gat_softmax` forms a wide band, since each weight depends on all the other particles through the normalization, and `gat_softmax_gain` is in between. Charge sign has little effect on the mean weight. The dashed line shows the slope of $1/r^2$ only.
-
-| Sigmoid | Softmax | Softmax with gain |
-|---|---|---|
-| ![](figs/attention_sigmoid.png) | ![](figs/attention_softmax.png) | ![](figs/attention_softmax_gain.png) |
-
-### Leapfrog rollout
-
-Each model replaces the true force in a leapfrog integrator ($\Delta t = 0.01$, 300 steps).
-
-![Rollout comparison](figs/rollout_comparison.png)
-
-`gat_sigmoid` and `gat_softmax_gain` follow the true trajectory about as closely as a copy of the true simulator started $10^{-4}$ away. `gat_softmax` tracks it early on, then diverges at about $t = 2.4$. `gat_sigmoid` has the lowest energy drift of the learned models.
-
-### Equivariance
-
-| Model | Rotation error (float32) |
-|---|---|
-| `cutoff` | 5.9e-7 |
-| `full` | 2.3e-6 |
-| `gat_softmax` | 3.8e-7 |
-| `gat_sigmoid` | 5.4e-7 |
-| `gat_softmax_gain` | 4.6e-7 |
+| Model | `cutoff` | `full` | `gat_softmax` | `gat_sigmoid` | `gat_softmax_gain` |
+|-------|----------|--------|---------------|---------------|--------------------|
+| Rotation error | 5.9e-7 | 2.3e-6 | 3.8e-7 | 5.4e-7 | 4.6e-7 |
 
 ### Findings
 
-1. **Attention matters at the training size.** The attention models are about 35 to 57 times more accurate than the plain sum over all pairs.
-2. **Softmax transfers poorly to larger systems.** It is very accurate at $n = 24$ but worse than `cutoff` from $n = 48$.
-3. **Letting the total weight vary helps.** At $n = 64$, `gat_softmax_gain` has about 2.8 times lower error than `gat_softmax`, and `gat_sigmoid` is close behind it.
-4. **Size transfer is not solved.** The attention models' errors still grow by roughly 40 to 90 times from $n = 24$ to 64, while `cutoff` stays nearly flat.
+- **Attention matters at the training size:** attention models are ~35–57× more accurate than `full`.
+- **Softmax transfers poorly:** it is worse than `cutoff` from $n = 48$.
+- **A free total weight helps:** at $n = 64$, `gat_softmax_gain` has ~2.8× lower error than `gat_softmax`, with `gat_sigmoid` close behind.
+- **Size transfer is unsolved:** attention errors grow ~40–90× from $n = 24$ to 64, while `cutoff` stays nearly flat.
 
-### Limitations
+---
 
-- One training seed, so small gaps such as `gat_sigmoid` versus `gat_softmax_gain` are not meaningful.
+## Plots
+
+![Error vs system size](figs/error_vs_n.png)
+
+*Error vs system size.*
+
+![Error vs far-field fraction](figs/error_vs_far_fraction.png)
+
+Error vs the fraction of acceleration from beyond the cutoff (last bin includes all above 0.8). Median `cutoff` error rises from 0.17 to 0.99 and `full` from 0.17 to 0.40, while attention models stay near zero.
+
+| Sigmoid | Softmax | Softmax with Gain |
+|---------|---------|-------------------|
+| ![Sigmoid attention](figs/attention_sigmoid.png) | ![Softmax attention](figs/attention_softmax.png) | ![Softmax-with-gain attention](figs/attention_softmax_gain.png) |
+
+Readout attention falls with distance and flattens at short range. Sigmoid is close to a single curve, softmax forms a wide band because of normalization, and gain sits between. Charge sign has little effect. The dashed line shows the slope of $1/r^2$ only.
+
+![Rollout comparison](figs/rollout_comparison.png)
+
+Leapfrog rollout ($\Delta t = 0.01$, 300 steps). `gat_sigmoid` and `gat_softmax_gain` track the truth about as well as a true simulator started $10^{-4}$ away, and `gat_softmax` diverges around $t = 2.4$. `gat_sigmoid` has the lowest energy drift of the learned models.
+
+---
+
+## Known Limitations
+
+- One training seed, so small gaps (`gat_sigmoid` vs `gat_softmax_gain`) are not meaningful.
 - The rollout uses a single initial condition.
-- The cutoff radius (0.5) was not tuned.
-- Only rotation equivariance is tested numerically. The other symmetries follow from the architecture.
-- Why `full` does so much worse than the attention models was not isolated. One possibility is that the exponential or sigmoid in the score makes the sharp short-range kernel easier to represent.
+- The 0.5 cutoff radius was not tuned.
+- Only rotation equivariance is tested numerically.
+- Why `full` does so much worse was not isolated. The sigmoid or exponential in the scores may represent the sharp short-range kernel more easily.
 
 ---
 
 ## Libraries
 
 | Purpose | Library |
-|---|---|
-| Arrays, autodiff, `jit`, `vmap`, `scan` | jax |
-| Optimizer | optax |
-| Binning and plot data | numpy |
-| Visualization | matplotlib |
+|---------|---------|
+| Arrays, autodiff, `jit`, `vmap`, `scan` | `jax` |
+| Optimizer | `optax` |
+| Binning and plot data | `numpy` |
+| Visualization | `matplotlib` |
 
-The physics engine, the MLPs, all five aggregation modes, the message passing, the equivariant readout, the integrator and the evaluation are written from scratch. No graph-learning or equivariance library is used.
+The physics engine, models, integrator and evaluation are written from scratch, with no graph-learning or equivariance library.
 
 ---
 
 ## How to Run
 
-```
+```bash
 pip install jax optax numpy matplotlib
-python train.py      # trains all five models into checkpoints/
-python eval.py       # writes figures/ from the checkpoints
+python train.py   # train all five models
+python eval.py    # write figures/
 ```
-
-A GPU is strongly recommended for training (`pip install "jax[cuda12]"`; Colab has it preinstalled). To skip training, keep the provided `checkpoints/` folder and run `eval.py` alone. The checkpoints are pickle files, so only load ones you trust.
