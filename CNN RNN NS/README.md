@@ -143,27 +143,27 @@ Validation loss is the 28-step free-running MSE on one random batch, in normaliz
 
 ### Rollout Error
 
-![Rollout error vs time](error_vs_time.png)
+![Rollout error vs time](figs/error_vs_time.png)
 
 The ConvLSTM has lower error than the CNN up to about $t = 0.55$. After that its error grows exponentially, while the CNN levels off near 2.5%.
 
 ### Failure Mode
 
-![Space-time density](spacetime.png)
+![Space-time density](figs/spacetime.png)
 
 The ConvLSTM develops a grid-scale zigzag that grows until it swamps the solution and drives the density negative.
 
-![Density snapshots](snapshots.png)
+![Density snapshots](figs/snapshots.png)
 
 ### Conservation
 
-![Conservation drift](drift.png)
+![Conservation drift](figs/drift.png)
 
 Neither network conserves mass or momentum by construction. Their drift is several orders of magnitude above the solver's.
 
 ### Training Curves
 
-![Validation loss](loss_curves.png)
+![Validation loss](figs/loss_curves.png)
 
 The jump at step 10,000 is the switch from one-step to free-running loss. The dotted identity baseline (`2.87e-3`) is a one-step measure, so it is only comparable to phase 1.
 
