@@ -93,7 +93,7 @@ An encoder convolution (2 → 16 channels), a ConvLSTM cell with 32 hidden chann
 
 With encoded frame $x_t$, the four gates come from a single convolution over $[x_t, h_{t-1}]$:
 
-$$c_t = \sigma(f_t + 1)  \odot  c_{t-1} + \sigma(i_t)  \odot  \tanh(g_t), \qquad h_t = \sigma(o_t)  \odot  \tanh(c_t)$$
+$$c_t = \sigma(f_t + 1) \: \odot \: c_{t-1} + \sigma(i_t) \: \odot \: \tanh(g_t), \quad h_t = \sigma(o_t) \: \odot \: \tanh(c_t)$$
 
 ### Residual Prediction
 
